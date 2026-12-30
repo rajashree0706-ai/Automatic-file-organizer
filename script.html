@@ -1,0 +1,855 @@
+<script>
+/**
+ * SORTIFY frontend – script.js
+ * Plain browser JavaScript only (no ES modules, no HTML tags, no CSS).
+ *
+ * Backend communication:
+ *  - When the page is served by doGet() in Apps Script, calls go through
+ *    google.script.run.handleRequest(action, payload).
+ *  - When the page is hosted elsewhere, calls go to CONFIG.BACKEND_URL with
+ *    fetch() as a POST that doPost() reads.
+ */
+(function () {
+  'use strict';
+
+  // ---------------------------------------------------------------------------
+  // Configuration
+  // ---------------------------------------------------------------------------
+  var CONFIG = {
+    // Leave empty when the page is opened from the Apps Script web app URL.
+    // For external hosting, paste the deployed Web App URL (ends with /exec).
+    BACKEND_URL: '',
+    MAX_FILES: 100,
+    MAX_FILE_MB: 10,
+    MAX_ZIP_FILES: 100,
+    CONTACT_EMAIL: 'hello@example.com',
+    BLOCKED_EXTENSIONS: ['exe', 'bat', 'cmd', 'com', 'msi', 'dll', 'scr', 'vbs', 'sh', 'ps1', 'jar'],
+    FORMATS: ['PDF', 'DOCX', 'DOC', 'TXT', 'PPT', 'PPTX', 'XLSX', 'JPG', 'JPEG', 'PNG', 'GIF', 'MP4', 'AVI', 'MKV',
+      'MP3', 'WAV', 'ZIP', 'RAR', 'PY', 'C', 'CPP', 'JAVA', 'JS', 'HTML', 'CSS'],
+    // Preview rules only. The backend (Code.gs) is the source of truth and must match these.
+    FOLDER_FOR_EXT: {
+      pdf: 'Documents', docx: 'Documents', doc: 'Documents', txt: 'Documents', ppt: 'Documents', pptx: 'Documents', xlsx: 'Documents',
+      jpg: 'Images', jpeg: 'Images', png: 'Images', gif: 'Images',
+      mp4: 'Videos', avi: 'Videos', mkv: 'Videos',
+      mp3: 'Audio', wav: 'Audio',
+      zip: 'Archives', rar: 'Archives',
+      py: 'Code', c: 'Code', cpp: 'Code', java: 'Code', js: 'Code', html: 'Code', css: 'Code'
+    },
+    CATEGORIES: [
+      { name: 'Documents', icon: 'file-text' },
+      { name: 'Images', icon: 'image' },
+      { name: 'Videos', icon: 'video' },
+      { name: 'Audio', icon: 'music' },
+      { name: 'Archives', icon: 'archive' },
+      { name: 'Code', icon: 'code' },
+      { name: 'Others', icon: 'file' }
+    ]
+  };
+
+  // ---------------------------------------------------------------------------
+  // Icons (Lucide-style strokes). Used by data-icon placeholders and by JS.
+  // ---------------------------------------------------------------------------
+  var ICONS = {
+    'sparkles': '<path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/><path d="M19 17v4M17 19h4"/>',
+    'folder-plus': '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M12 11v5M9.5 13.5h5"/>',
+    'folder': '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
+    'upload': '<path d="M12 15V3M7 8l5-5 5 5"/><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/>',
+    'file': '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/>',
+    'file-text': '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/><path d="M8 13h8M8 17h8M8 9h2"/>',
+    'image': '<rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="9" cy="9" r="2"/><path d="M21 15l-5-5L5 21"/>',
+    'video': '<rect x="2" y="6" width="14" height="12" rx="2"/><path d="M22 8l-6 4 6 4z"/>',
+    'music': '<path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/>',
+    'archive': '<rect x="2" y="3" width="20" height="5" rx="1"/><path d="M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8"/><path d="M10 12h4"/>',
+    'code': '<path d="M16 18l6-6-6-6M8 6l-6 6 6 6"/>',
+    'download': '<path d="M12 3v12M7 10l5 5 5-5"/><path d="M4 21h16"/>',
+    'arrow-right': '<path d="M5 12h14M13 6l6 6-6 6"/>',
+    'check-circle': '<circle cx="12" cy="12" r="10"/><path d="M8 12l3 3 6-6"/>',
+    'check': '<path d="M20 6L9 17l-5-5"/>',
+    'trash': '<path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14"/>',
+    'x': '<path d="M18 6L6 18M6 6l12 12"/>',
+    'plus': '<path d="M12 5v14M5 12h14"/>',
+    'layout-dashboard': '<rect x="3" y="3" width="7" height="9" rx="1"/><rect x="14" y="3" width="7" height="5" rx="1"/><rect x="14" y="12" width="7" height="9" rx="1"/><rect x="3" y="16" width="7" height="5" rx="1"/>',
+    'files': '<path d="M16 2H8a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2V4a2 2 0 0 0-2-2z"/><path d="M6 8H4a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2v-2"/>',
+    'search': '<circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/>',
+    'git-branch': '<path d="M6 3v12"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="6" r="3"/><path d="M18 9a9 9 0 0 1-9 9"/>',
+    'zap': '<path d="M13 2L3 14h9l-1 8 10-12h-9z"/>',
+    'grid': '<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/>',
+    'layers': '<path d="M12 2L2 7l10 5 10-5z"/><path d="M2 17l10 5 10-5"/><path d="M2 12l10 5 10-5"/>',
+    'shield': '<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>',
+    'clock': '<circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/>',
+    'package': '<path d="M16.5 9.4L7.5 4.2M21 16V8l-9-5-9 5v8l9 5z"/><path d="M3.3 7L12 12l8.7-5M12 22V12"/>',
+    'alert': '<path d="M10.3 3.9L1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/><path d="M12 9v4M12 17h.01"/>',
+    'info': '<circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/>',
+    'menu': '<path d="M3 12h18M3 6h18M3 18h18"/>'
+  };
+
+  function icon(name, size) {
+    var paths = ICONS[name] || ICONS.file;
+    var s = size || 16;
+    return '<svg xmlns="http://www.w3.org/2000/svg" width="' + s + '" height="' + s + '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">' + paths + '</svg>';
+  }
+
+  function hydrateIcons(root) {
+    (root || document).querySelectorAll('[data-icon]').forEach(function (node) {
+      var size = Number(node.getAttribute('data-size')) || 16;
+      node.innerHTML = icon(node.getAttribute('data-icon'), size);
+      node.style.width = size + 'px';
+      node.style.height = size + 'px';
+      node.setAttribute('aria-hidden', 'true');
+    });
+  }
+
+  // ---------------------------------------------------------------------------
+  // Small helpers
+  // ---------------------------------------------------------------------------
+  function $(id) { return document.getElementById(id); }
+
+  function esc(text) {
+    return String(text === undefined || text === null ? '' : text)
+      .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+  }
+
+  function formatBytes(bytes) {
+    if (!isFinite(bytes) || bytes < 0) return '—';
+    if (bytes < 1024) return bytes + ' B';
+    var units = ['KB', 'MB', 'GB'];
+    var value = bytes / 1024;
+    var unit = 0;
+    while (value >= 1024 && unit < units.length - 1) { value /= 1024; unit++; }
+    return (value < 10 ? value.toFixed(1) : Math.round(value)) + ' ' + units[unit];
+  }
+
+  function plural(count, one, many) {
+    return count + ' ' + (count === 1 ? one : (many || one + 's'));
+  }
+
+  function formatDateTime(iso) {
+    var d = new Date(iso);
+    if (isNaN(d.getTime())) return '—';
+    return d.toLocaleString(undefined, { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+  }
+
+  function extensionOf(name) {
+    var dot = name.lastIndexOf('.');
+    if (dot <= 0 || dot === name.length - 1) return '';
+    return name.slice(dot + 1).toLowerCase();
+  }
+
+  function folderFor(name) {
+    return CONFIG.FOLDER_FOR_EXT[extensionOf(name)] || 'Others';
+  }
+
+  function iconForFolder(folderName) {
+    var match = CONFIG.CATEGORIES.filter(function (c) { return c.name === folderName; })[0];
+    return match ? match.icon : 'file';
+  }
+
+  /** Client-side check for quick feedback. The backend checks again. */
+  function validateFile(file) {
+    var ext = extensionOf(file.name);
+    if (file.size === 0) return { ok: false, error: '"' + file.name + '" is empty (0 bytes).' };
+    if (file.size > CONFIG.MAX_FILE_MB * 1024 * 1024) return { ok: false, error: '"' + file.name + '" is larger than ' + CONFIG.MAX_FILE_MB + ' MB.' };
+    if (CONFIG.BLOCKED_EXTENSIONS.indexOf(ext) !== -1) return { ok: false, error: '"' + file.name + '" is an unsupported executable or script type (.' + ext + ').' };
+    if (!CONFIG.FOLDER_FOR_EXT[ext]) return { ok: true, warning: 'Unrecognized type' + (ext ? ' (.' + ext + ')' : '') + '. It will be placed in Others.' };
+    return { ok: true, warning: null };
+  }
+
+  function readAsBase64(file) {
+    return new Promise(function (resolve, reject) {
+      var reader = new FileReader();
+      reader.onload = function () { resolve(String(reader.result).split(',')[1] || ''); };
+      reader.onerror = function () { reject(new Error('Could not read "' + file.name + '".')); };
+      reader.readAsDataURL(file);
+    });
+  }
+
+  function base64ToBlob(base64, type) {
+    var binary = atob(base64);
+    var bytes = new Uint8Array(binary.length);
+    for (var i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+    return new Blob([bytes], { type: type });
+  }
+
+  function downloadBlob(blob, fileName) {
+    var url = URL.createObjectURL(blob);
+    var link = document.createElement('a');
+    link.href = url;
+    link.download = fileName;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+  }
+
+  // ---------------------------------------------------------------------------
+  // Backend transport
+  // ---------------------------------------------------------------------------
+  /**
+   * Sends one request to the backend and returns a Promise of the result object.
+   * Results look like { ok: true, ... } or { ok: false, error: '...' }.
+   */
+  function callBackend(action, payload) {
+    payload = payload || {};
+    var canUseScriptRun = window.google && google.script && google.script.run;
+
+    if (canUseScriptRun) {
+      return new Promise(function (resolve, reject) {
+        google.script.run
+          .withSuccessHandler(function (result) { resolve(result); })
+          .withFailureHandler(function (error) { reject(new Error(error && error.message ? error.message : String(error))); })
+          .handleRequest(action, payload);
+      });
+    }
+
+    if (!CONFIG.BACKEND_URL) {
+      return Promise.reject(new Error('Backend URL is not set. Open SORTIFY from the Apps Script web app URL, or set CONFIG.BACKEND_URL in script.js.'));
+    }
+
+    return fetch(CONFIG.BACKEND_URL, {
+      method: 'POST',
+      // text/plain avoids a CORS preflight request, which Apps Script cannot answer.
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify({ action: action, payload: payload })
+    }).then(function (response) {
+      if (!response.ok) throw new Error('Server responded with HTTP ' + response.status + '.');
+      return response.json();
+    });
+  }
+
+  // ---------------------------------------------------------------------------
+  // Application state
+  // ---------------------------------------------------------------------------
+  var state = {
+    selected: [],     // files chosen on the upload page: [{ id, file, warning }]
+    problems: [],     // messages about files that could not be added
+    batch: null,      // last organized batch: { batchId, createdAt, totalUploaded, files[], skipped[] }
+    dashboard: null,  // last listing from the backend
+    busy: false
+  };
+  var nextSelectionId = 1;
+
+  var el = {};
+
+  // ---------------------------------------------------------------------------
+  // Toasts, dialogs and loading states
+  // ---------------------------------------------------------------------------
+  function toast(message, type) {
+    var stack = document.querySelector('.toast-stack');
+    if (!stack) {
+      stack = document.createElement('div');
+      stack.className = 'toast-stack';
+      stack.setAttribute('role', 'status');
+      document.body.appendChild(stack);
+    }
+    var iconName = { success: 'check-circle', error: 'alert', info: 'info' }[type] || 'info';
+    var node = document.createElement('div');
+    node.className = 'toast toast--' + (type || 'info');
+    node.innerHTML = icon(iconName, 18) + '<span>' + esc(message) + '</span>';
+    stack.appendChild(node);
+    setTimeout(function () {
+      node.classList.add('is-leaving');
+      setTimeout(function () { node.remove(); }, 220);
+    }, 3800);
+  }
+
+  function confirmDialog(options) {
+    return new Promise(function (resolve) {
+      var backdrop = document.createElement('div');
+      backdrop.className = 'dialog-backdrop';
+      backdrop.innerHTML =
+        '<div class="dialog" role="dialog" aria-modal="true">' +
+          '<h2 class="dialog__title">' + esc(options.title) + '</h2>' +
+          '<p class="dialog__message">' + esc(options.message) + '</p>' +
+          '<div class="dialog__actions">' +
+            '<button type="button" class="btn btn-secondary btn-sm" data-answer="no">Cancel</button>' +
+            '<button type="button" class="btn ' + (options.danger ? 'btn-danger' : 'btn-primary') + ' btn-sm" data-answer="yes">' + esc(options.confirmLabel || 'Confirm') + '</button>' +
+          '</div>' +
+        '</div>';
+
+      function close(answer) {
+        document.removeEventListener('keydown', onKey);
+        backdrop.remove();
+        resolve(answer);
+      }
+      function onKey(event) { if (event.key === 'Escape') close(false); }
+
+      backdrop.addEventListener('click', function (event) {
+        if (event.target === backdrop) return close(false);
+        var answer = event.target.getAttribute('data-answer');
+        if (answer) close(answer === 'yes');
+      });
+      document.addEventListener('keydown', onKey);
+      document.body.appendChild(backdrop);
+      backdrop.querySelector('[data-answer="yes"]').focus();
+    });
+  }
+
+  function setLoading(button, loading, label) {
+    if (!button) return function () {};
+    if (loading) {
+      button.setAttribute('data-original', button.innerHTML);
+      button.classList.add('is-loading');
+      button.disabled = true;
+      button.textContent = label || 'Working…';
+    } else {
+      button.classList.remove('is-loading');
+      button.disabled = false;
+      if (button.getAttribute('data-original') !== null) {
+        button.innerHTML = button.getAttribute('data-original');
+        hydrateIcons(button);
+      }
+    }
+    return function () { setLoading(button, false); };
+  }
+
+  function showProcessing(show) { el.processing.hidden = !show; }
+
+  function setProgress(done, total, name) {
+    var percent = total ? Math.round((done / total) * 100) : 0;
+    el.progressBar.style.width = percent + '%';
+    el.progressLabel.innerHTML = '<span>' + done + ' / ' + total + '</span><span>' + percent + '%</span>';
+    el.processingText.textContent = name ? 'Classifying "' + name + '"…' : (done === total && total ? 'Finishing up…' : 'Preparing files…');
+  }
+
+  function emptyStateHtml(iconName, title, text, goView, label) {
+    var action = goView ? '<button type="button" class="btn btn-primary btn-sm" data-go="' + goView + '">' + esc(label) + ' ' + icon('arrow-right', 14) + '</button>' : '';
+    return '<span class="icon-tile">' + icon(iconName, 24) + '</span>' +
+      '<h3>' + esc(title) + '</h3><p>' + esc(text) + '</p>' + action;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Navigation between views (home, upload, dashboard, results)
+  // ---------------------------------------------------------------------------
+  function closeMenu() {
+    el.nav.classList.remove('is-open');
+    el.menuToggle.setAttribute('aria-expanded', 'false');
+  }
+
+  function showView(name) {
+    document.querySelectorAll('[data-view]').forEach(function (view) {
+      view.hidden = view.getAttribute('data-view') !== name;
+    });
+    document.querySelectorAll('.nav__link[data-go]').forEach(function (link) {
+      link.classList.toggle('is-active', link.getAttribute('data-go') === name);
+    });
+    closeMenu();
+    window.scrollTo(0, 0);
+
+    if (name === 'upload') renderUpload();
+    if (name === 'dashboard') loadDashboard();
+    if (name === 'results') renderResults();
+  }
+
+  function goToSection(id) {
+    showView('home');
+    setTimeout(function () {
+      var target = document.getElementById(id);
+      if (target) target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 60);
+  }
+
+  // ---------------------------------------------------------------------------
+  // Upload page
+  // ---------------------------------------------------------------------------
+  function addFiles(fileList) {
+    var incoming = Array.prototype.slice.call(fileList || []);
+    if (!incoming.length) return;
+
+    var newProblems = [];
+    var added = 0;
+
+    for (var i = 0; i < incoming.length; i++) {
+      var file = incoming[i];
+
+      if (state.selected.length >= CONFIG.MAX_FILES) {
+        newProblems.push('Limit reached: you can organize up to ' + CONFIG.MAX_FILES + ' files at once.');
+        break;
+      }
+      var duplicate = state.selected.some(function (item) {
+        return item.file.name === file.name && item.file.size === file.size && item.file.lastModified === file.lastModified;
+      });
+      if (duplicate) {
+        newProblems.push('"' + file.name + '" is already in the list.');
+        continue;
+      }
+      var check = validateFile(file);
+      if (!check.ok) {
+        newProblems.push(check.error);
+        continue;
+      }
+      state.selected.push({ id: 'sel' + (nextSelectionId++), file: file, warning: check.warning });
+      added++;
+    }
+
+    state.problems = newProblems;
+    renderUpload();
+    if (added) toast(plural(added, 'file') + ' added.', 'success');
+  }
+
+  function removeSelected(id) {
+    state.selected = state.selected.filter(function (item) { return item.id !== id; });
+    state.problems = [];
+    renderUpload();
+  }
+
+  async function clearSelection() {
+    if (!state.selected.length) return;
+    var yes = await confirmDialog({
+      title: 'Clear all selected files?',
+      message: 'This only removes the files from this list. Your original files on your computer are not changed.',
+      confirmLabel: 'Clear all',
+      danger: true
+    });
+    if (!yes) return;
+    state.selected = [];
+    state.problems = [];
+    renderUpload();
+    toast('Selection cleared.', 'info');
+  }
+
+  function renderUpload() {
+    // Problem messages
+    if (state.problems.length) {
+      el.alerts.hidden = false;
+      el.alerts.innerHTML =
+        '<div class="alert alert--error" role="alert">' + icon('alert', 18) +
+        '<div style="flex:1;min-width:0;"><strong>' + (state.problems.length === 1 ? 'One file could not be added' : state.problems.length + ' files could not be added') + '</strong>' +
+        '<ul>' + state.problems.map(function (p) { return '<li>' + esc(p) + '</li>'; }).join('') + '</ul></div>' +
+        '<button type="button" class="alert__close" data-action="dismiss" aria-label="Dismiss messages">' + icon('x', 16) + '</button></div>';
+    } else {
+      el.alerts.hidden = true;
+      el.alerts.innerHTML = '';
+    }
+
+    var hasItems = state.selected.length > 0;
+    el.listSection.hidden = !hasItems;
+    el.uploadEmpty.hidden = hasItems;
+    el.clearBtn.disabled = !hasItems;
+    el.organizeBtn.disabled = !hasItems || state.busy;
+    el.listCount.textContent = hasItems ? plural(state.selected.length, 'file') : '';
+
+    el.fileList.innerHTML = state.selected.map(function (item) {
+      var folder = folderFor(item.file.name);
+      var ext = extensionOf(item.file.name);
+      return '<li class="file-item ' + (item.warning ? 'has-warning' : '') + '">' +
+        '<span class="icon-tile icon-tile--sm">' + icon(iconForFolder(folder), 14) + '</span>' +
+        '<div class="file-item__info">' +
+          '<span class="file-item__name" title="' + esc(item.file.name) + '">' + esc(item.file.name) + '</span>' +
+          '<span class="file-item__meta">' + formatBytes(item.file.size) + ' · ' + esc(ext ? ext.toUpperCase() : 'NO EXT') + ' → <strong>' + esc(folder) + '</strong>' +
+            (item.warning ? '<span class="warn"> · ' + esc(item.warning) + '</span>' : '') + '</span>' +
+        '</div>' +
+        '<span class="badge ' + (item.warning ? 'badge--warning' : 'badge--success') + '">' + (item.warning ? 'Review' : 'Ready') + '</span>' +
+        '<button type="button" class="file-item__remove" data-action="remove" data-id="' + esc(item.id) + '" aria-label="Remove ' + esc(item.file.name) + '">' + icon('x', 16) + '</button>' +
+      '</li>';
+    }).join('');
+
+    var totalBytes = state.selected.reduce(function (sum, item) { return sum + item.file.size; }, 0);
+    el.sumFiles.textContent = String(state.selected.length);
+    el.sumSize.textContent = formatBytes(totalBytes);
+    el.sumReview.textContent = String(state.selected.filter(function (i) { return i.warning; }).length);
+
+    var counts = {};
+    state.selected.forEach(function (item) {
+      var folder = folderFor(item.file.name);
+      counts[folder] = (counts[folder] || 0) + 1;
+    });
+    el.breakdown.innerHTML = hasItems
+      ? CONFIG.CATEGORIES.filter(function (c) { return counts[c.name]; })
+          .map(function (c) { return '<div class="breakdown__row"><span>' + c.name + '</span><strong>' + counts[c.name] + '</strong></div>'; }).join('')
+      : '<p class="muted" style="font-size:13px;">Add files to see the category breakdown.</p>';
+  }
+
+  /** Uploads the selected files one by one, then opens the results view. */
+  async function organize() {
+    if (state.busy || !state.selected.length) return;
+    state.busy = true;
+    renderUpload();
+    showProcessing(true);
+
+    var items = state.selected.slice();
+    try {
+      var start = await callBackend('startBatch', {});
+      if (!start.ok) throw new Error(start.error);
+
+      var saved = [];
+      var skipped = [];
+      for (var i = 0; i < items.length; i++) {
+        var item = items[i];
+        setProgress(i, items.length, item.file.name);
+        try {
+          var base64 = await readAsBase64(item.file);
+          var result = await callBackend('uploadFile', {
+            batchId: start.batchId,
+            fileName: item.file.name,
+            mimeType: item.file.type || 'application/octet-stream',
+            base64: base64
+          });
+          if (result.ok) saved.push(result.file);
+          else skipped.push({ name: item.file.name, reason: result.error });
+        } catch (err) {
+          skipped.push({ name: item.file.name, reason: err.message });
+        }
+      }
+      setProgress(items.length, items.length, '');
+
+      state.batch = {
+        batchId: start.batchId,
+        createdAt: new Date().toISOString(),
+        totalUploaded: items.length,
+        files: saved,
+        skipped: skipped
+      };
+      state.selected = [];
+      state.problems = [];
+      state.dashboard = null;
+
+      var msg = plural(saved.length, 'file') + ' organized' + (skipped.length ? ', ' + skipped.length + ' skipped' : '') + '.';
+      toast(msg, saved.length ? 'success' : 'error');
+      showProcessing(false);
+      state.busy = false;
+      showView('results');
+    } catch (err) {
+      showProcessing(false);
+      state.busy = false;
+      renderUpload();
+      toast(err.message || 'Something went wrong. Please try again.', 'error');
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Dashboard page
+  // ---------------------------------------------------------------------------
+  function allFilesFromListing(listing) {
+    var all = [];
+    CONFIG.CATEGORIES.forEach(function (c) {
+      (listing.categories[c.name] || []).forEach(function (f) { all.push(f); });
+    });
+    return all;
+  }
+
+  async function loadDashboard() {
+    el.workspaceMeta.textContent = 'Loading your organized files from Google Drive…';
+    el.dashContent.hidden = true;
+    el.dashEmpty.hidden = true;
+    try {
+      var listing = await callBackend('listOrganized', {});
+      if (!listing.ok) throw new Error(listing.error);
+      state.dashboard = listing;
+      renderDashboard();
+    } catch (err) {
+      state.dashboard = null;
+      el.workspaceMeta.textContent = '';
+      el.dashEmpty.hidden = false;
+      el.dashEmpty.innerHTML = emptyStateHtml('alert', 'Could not load your workspace', err.message, null, '');
+      el.dashZipBtn.disabled = true;
+      el.clearWorkspaceBtn.disabled = true;
+      toast('Could not load the dashboard.', 'error');
+    }
+  }
+
+  /** File type label shown on dashboard rows, taken from the file name. */
+  function fileTypeOf(name) {
+    var ext = extensionOf(name);
+    return ext ? ext.toUpperCase() : 'NO EXT';
+  }
+
+  /** Status mirrors the backend rule: anything in the Others folder was unrecognized. */
+  function statusOf(folderName) {
+    return folderName === 'Others'
+      ? { label: 'Unrecognized → Others', cls: 'badge--warning' }
+      : { label: 'Organized', cls: 'badge--success' };
+  }
+
+  function renderDashboard() {
+    var listing = state.dashboard;
+    var total = listing ? listing.total : 0;
+    var hasFiles = total > 0;
+
+    el.dashZipBtn.disabled = !hasFiles;
+    el.clearWorkspaceBtn.disabled = !hasFiles;
+
+    if (!hasFiles) {
+      el.workspaceMeta.textContent = '';
+      el.dashContent.hidden = true;
+      el.dashEmpty.hidden = false;
+      el.dashEmpty.innerHTML = emptyStateHtml('layout-dashboard', 'No organized files yet',
+        'Upload a few files and SORTIFY will sort them into categories. Your dashboard will appear here.', 'upload', 'Upload files');
+      return;
+    }
+
+    el.dashEmpty.hidden = true;
+    el.dashContent.hidden = false;
+    el.workspaceMeta.innerHTML = icon('clock', 14) + ' Synced from Google Drive · ' +
+      (listing.rootUrl ? '<a href="' + esc(listing.rootUrl) + '" target="_blank" rel="noopener" style="color:var(--color-cyan);">open folder</a>' : '');
+
+    var usedCategories = CONFIG.CATEGORIES.filter(function (c) { return (listing.categories[c.name] || []).length; }).length;
+    el.statUploaded.textContent = state.batch ? String(state.batch.totalUploaded) : '—';
+    el.statOrganized.textContent = String(total);
+    el.statCategories.textContent = usedCategories + ' / ' + CONFIG.CATEGORIES.length;
+    el.statSkipped.textContent = state.batch ? String(state.batch.skipped.length) : '—';
+
+    el.categoryGrid.innerHTML = CONFIG.CATEGORIES.map(function (cat) {
+      var files = listing.categories[cat.name] || [];
+      var preview = files.slice(0, 5).map(function (f) {
+        var status = statusOf(cat.name);
+        return '<li class="file-row">' +
+          '<div class="file-row__info"><span class="file-row__name" title="' + esc(f.name) + '">' + esc(f.name) + '</span>' +
+          '<span class="file-row__meta">' + esc(fileTypeOf(f.name)) + ' · ' + formatBytes(f.size) + '</span></div>' +
+          '<span class="badge ' + status.cls + '">' + esc(status.label) + '</span></li>';
+      }).join('');
+      if (files.length > 5) preview += '<li><span class="muted-line">+ ' + (files.length - 5) + ' more</span></li>';
+      if (!files.length) preview = '<li><span class="muted-line">No files in this category yet.</span></li>';
+      return '<article class="category-card ' + (files.length ? '' : 'category-card--empty') + '">' +
+        '<div class="category-card__head"><span class="icon-tile icon-tile--purple">' + icon(cat.icon, 16) + '</span>' +
+        '<div><h3 class="category-card__title">' + cat.name + '</h3><span class="category-card__count">' + plural(files.length, 'file') + '</span></div></div>' +
+        '<ul class="category-card__list">' + preview + '</ul></article>';
+    }).join('');
+  }
+
+  async function clearWorkspace() {
+    if (!state.dashboard || !state.dashboard.total) return;
+    var yes = await confirmDialog({
+      title: 'Clear the organized workspace?',
+      message: 'The organized files in your SORTIFY Google Drive folder will be moved to Drive Trash. Your original files on your computer are not changed. You can restore items from Trash.',
+      confirmLabel: 'Clear workspace',
+      danger: true
+    });
+    if (!yes) return;
+    try {
+      var result = await callBackend('clearWorkspace', { confirm: true });
+      if (!result.ok) throw new Error(result.error);
+      state.batch = null;
+      state.dashboard = null;
+      toast(result.message || 'Workspace cleared.', 'info');
+      loadDashboard();
+    } catch (err) {
+      toast(err.message, 'error');
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Results page and ZIP download
+  // ---------------------------------------------------------------------------
+  function statusBadge(file) {
+    if (file.status === 'unrecognized') return '<span class="badge badge--warning">' + icon('alert', 12) + ' Unrecognized → Others</span>';
+    return '<span class="badge badge--success">' + icon('check-circle', 12) + ' Organized</span>';
+  }
+
+  function renderResults() {
+    var batch = state.batch;
+    el.resContent.hidden = !batch;
+    el.resEmpty.hidden = !!batch;
+    if (!batch) {
+      el.resEmpty.innerHTML = emptyStateHtml('check-circle', 'Nothing to show yet',
+        'Organize some files first. Your results will appear here with a download button.', 'upload', 'Go to upload');
+      return;
+    }
+
+    var usedCategories = CONFIG.CATEGORIES.filter(function (c) {
+      return batch.files.some(function (f) { return f.folder === c.name; });
+    }).length;
+    el.bannerText.innerHTML =
+      '<h1>Organization complete</h1>' +
+      '<p>' + plural(batch.files.length, 'file') + ' sorted into ' + plural(usedCategories, 'category', 'categories') +
+      ' · organized ' + esc(formatDateTime(batch.createdAt)) +
+      (batch.skipped.length ? ' · ' + plural(batch.skipped.length, 'file') + ' skipped' : '') + '</p>';
+
+    el.resultSections.innerHTML = CONFIG.CATEGORIES.map(function (cat) {
+      var files = batch.files.filter(function (f) { return f.folder === cat.name; });
+      if (!files.length) return '';
+      var rows = files.map(function (f) {
+        return '<tr><td class="name">' + esc(f.name) +
+          (f.renamed ? '<small>Renamed from ' + esc(f.originalName) + ' to avoid a duplicate</small>' : '') + '</td>' +
+          '<td class="muted mono">' + esc(f.extension ? f.extension.toUpperCase() : '—') + '</td>' +
+          '<td class="muted num">' + formatBytes(f.size) + '</td>' +
+          '<td class="num">' + statusBadge(f) + '</td></tr>';
+      }).join('');
+      return '<section class="result-section">' +
+        '<header class="result-section__head"><div class="result-section__title"><span class="icon-tile icon-tile--purple">' + icon(cat.icon, 16) + '</span><h2 style="font-size:15px;font-weight:600;">' + cat.name + '</h2></div>' +
+        '<span class="badge badge--neutral">' + plural(files.length, 'file') + '</span></header>' +
+        '<div class="result-table__scroll"><table class="result-table"><thead><tr>' +
+        '<th scope="col">File name</th><th scope="col">Type</th><th scope="col" class="num">Size</th><th scope="col" class="num">Status</th>' +
+        '</tr></thead><tbody>' + rows + '</tbody></table></div></section>';
+    }).join('');
+
+    el.skippedPanel.hidden = !batch.skipped.length;
+    el.skippedList.innerHTML = batch.skipped.map(function (s) {
+      return '<li><strong>' + esc(s.name) + '</strong> – ' + esc(s.reason) + '</li>';
+    }).join('');
+
+    el.downloadBtn.disabled = !batch.files.length;
+    el.footerInfo.textContent = batch.files.length
+      ? 'ZIP folder structure: SORTIFY_ORGANIZED_FILES/<Category>/<file>'
+      : 'No files were organized in this batch.';
+  }
+
+  /**
+   * Asks the backend for a ZIP of the given Drive file ids and downloads it.
+   * Large lists are split into several ZIP files of up to 100 files each.
+   */
+  async function downloadFiles(ids, button) {
+    if (!ids.length) return;
+    var restore = setLoading(button, true, 'Building ZIP…');
+    try {
+      var chunks = [];
+      for (var i = 0; i < ids.length; i += CONFIG.MAX_ZIP_FILES) {
+        chunks.push(ids.slice(i, i + CONFIG.MAX_ZIP_FILES));
+      }
+      for (var c = 0; c < chunks.length; c++) {
+        var result = await callBackend('createZip', { fileIds: chunks[c] });
+        if (!result.ok) throw new Error(result.error);
+        var name = chunks.length > 1 ? result.name.replace('.zip', '-part' + (c + 1) + '.zip') : result.name;
+        downloadBlob(base64ToBlob(result.base64, 'application/zip'), name);
+      }
+      toast(chunks.length > 1 ? 'Your ZIP files are downloading.' : 'Your ZIP is downloading.', 'success');
+    } catch (err) {
+      toast(err.message || 'Could not build the ZIP file.', 'error');
+    } finally {
+      restore();
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Landing page effects
+  // ---------------------------------------------------------------------------
+  function initReveal() {
+    var items = document.querySelectorAll('.reveal');
+    var reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (!('IntersectionObserver' in window) || reduce) {
+      items.forEach(function (node) { node.classList.add('is-visible'); });
+      return;
+    }
+    var observer = new IntersectionObserver(function (entries) {
+      entries.forEach(function (entry) {
+        if (entry.isIntersecting) {
+          entry.target.classList.add('is-visible');
+          observer.unobserve(entry.target);
+        }
+      });
+    }, { threshold: 0.12 });
+    items.forEach(function (node) { observer.observe(node); });
+  }
+
+  // ---------------------------------------------------------------------------
+  // Start-up: collect elements, bind events, render the first view
+  // ---------------------------------------------------------------------------
+  function collectElements() {
+    ['menuToggle', 'siteNav', 'alerts', 'dropzone', 'fileInput', 'browseBtn', 'formatChips', 'uploadEmpty',
+      'listSection', 'listCount', 'fileList', 'clearBtn', 'sumFiles', 'sumSize', 'sumReview', 'breakdown',
+      'organizeBtn', 'maxFilesLabel', 'maxSizeLabel', 'processing', 'processingText', 'progressBar', 'progressLabel',
+      'workspaceMeta', 'statUploaded', 'statOrganized', 'statCategories', 'statSkipped', 'categoryGrid',
+      'dashEmpty', 'dashContent', 'dashZipBtn', 'refreshBtn', 'clearWorkspaceBtn',
+      'resEmpty', 'resContent', 'bannerText', 'resultSections', 'skippedPanel', 'skippedList', 'downloadBtn', 'footerInfo'
+    ].forEach(function (id) { el[id] = $(id); });
+    el.nav = el.siteNav;
+  }
+
+  function bindEvents() {
+    // Navigation and links (event delegation keeps everything working after re-renders)
+    document.addEventListener('click', function (event) {
+      var go = event.target.closest('[data-go]');
+      if (go) {
+        event.preventDefault();
+        showView(go.getAttribute('data-go'));
+        return;
+      }
+      var scroll = event.target.closest('[data-scroll]');
+      if (scroll) {
+        event.preventDefault();
+        goToSection(scroll.getAttribute('data-scroll'));
+        return;
+      }
+      var action = event.target.closest('[data-action]');
+      if (action) {
+        var name = action.getAttribute('data-action');
+        if (name === 'coming-soon') {
+          event.preventDefault();
+          toast(action.getAttribute('data-message') || 'This feature arrives in the next release.', 'info');
+        } else if (name === 'contact') {
+          event.preventDefault();
+          window.location.href = 'mailto:' + CONFIG.CONTACT_EMAIL;
+        } else if (name === 'remove') {
+          removeSelected(action.getAttribute('data-id'));
+        } else if (name === 'dismiss') {
+          state.problems = [];
+          renderUpload();
+        }
+      }
+    });
+
+    el.menuToggle.addEventListener('click', function () {
+      var open = el.nav.classList.toggle('is-open');
+      el.menuToggle.setAttribute('aria-expanded', String(open));
+    });
+
+    // Upload: browse, file input and drag and drop
+    el.browseBtn.addEventListener('click', function () { el.fileInput.click(); });
+    el.fileInput.addEventListener('change', function () {
+      addFiles(el.fileInput.files);
+      el.fileInput.value = '';
+    });
+    el.dropzone.addEventListener('keydown', function (event) {
+      if (event.target !== el.dropzone) return;
+      if (event.key === 'Enter' || event.key === ' ') {
+        event.preventDefault();
+        el.fileInput.click();
+      }
+    });
+    ['dragenter', 'dragover'].forEach(function (type) {
+      el.dropzone.addEventListener(type, function (event) {
+        event.preventDefault();
+        el.dropzone.classList.add('is-dragover');
+      });
+    });
+    ['dragleave', 'dragend'].forEach(function (type) {
+      el.dropzone.addEventListener(type, function (event) {
+        if (type === 'dragleave' && el.dropzone.contains(event.relatedTarget)) return;
+        el.dropzone.classList.remove('is-dragover');
+      });
+    });
+    el.dropzone.addEventListener('drop', function (event) {
+      event.preventDefault();
+      el.dropzone.classList.remove('is-dragover');
+      addFiles(event.dataTransfer.files);
+    });
+    el.clearBtn.addEventListener('click', clearSelection);
+    el.organizeBtn.addEventListener('click', organize);
+
+    // Dashboard
+    el.refreshBtn.addEventListener('click', loadDashboard);
+    el.clearWorkspaceBtn.addEventListener('click', clearWorkspace);
+    el.dashZipBtn.addEventListener('click', function () {
+      if (!state.dashboard) return;
+      downloadFiles(allFilesFromListing(state.dashboard).map(function (f) { return f.id; }), el.dashZipBtn);
+    });
+
+    // Results
+    el.downloadBtn.addEventListener('click', function () {
+      if (!state.batch) return;
+      downloadFiles(state.batch.files.map(function (f) { return f.id; }), el.downloadBtn);
+    });
+  }
+
+  function init() {
+    hydrateIcons(document);
+    collectElements();
+
+    el.maxFilesLabel.textContent = String(CONFIG.MAX_FILES);
+    el.maxSizeLabel.textContent = String(CONFIG.MAX_FILE_MB);
+    el.formatChips.innerHTML = CONFIG.FORMATS.map(function (f) {
+      return '<span class="format-chip">' + f + '</span>';
+    }).join('');
+
+    bindEvents();
+    initReveal();
+    showView('home');
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', init);
+  } else {
+    init();
+  }
+})();
+</script>
